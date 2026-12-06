@@ -1,0 +1,24 @@
+{
+  "name": "tramites",
+  "private": true,
+  "packageManager": "bun@1.4.0",
+  "engines": {
+    "node": ">=22.23.4"
+  },
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "bun run --filter @tramites/api start:dev",
+    "dev:web": "bun run --filter @tramites/web dev",
+    "dev:admin": "bun run --filter @tramites/admin dev",
+    "dev:mobile": "bun run --filter @tramites/mobile start",
+    "build:api": "bun run --filter @tramites/api build",
+    "build:web": "bun run --filter @tramites/web build",
+    "build:admin": "bun run --filter @tramites/admin build",
+    "test": "bun test",
+    "test:api": "bun test apps/api",
+    "db:migrate": "bun run --filter @tramites/api db:migrate",
+    "db:seed": "bun run --filter @tramites/api db:seed"
+  }
+}

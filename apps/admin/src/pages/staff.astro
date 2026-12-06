@@ -1,0 +1,67 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { PUBLIC_WEB_URL } from '../lib/api';
+---
+
+<BaseLayout title="Consola de expedientes">
+  <section class="panel" data-public-web-url={PUBLIC_WEB_URL}>
+    <div class="page-heading">
+      <div>
+        <p class="muted">Consola interna</p>
+        <h1>Expedientes</h1>
+      </div>
+      <a class="button" href="/admin" id="admin-link" hidden>Administración</a>
+    </div>
+    <p class="message" id="staff-message" role="status">Cargando expedientes…</p>
+    <div class="case-list" id="staff-case-list"></div>
+  </section>
+
+  <script>
+    import { apiRequest, type CaseSummary, type Identity } from '../lib/api';
+
+    const panel = document.querySelector<HTMLElement>('.panel');
+    const message = document.querySelector<HTMLElement>('#staff-message');
+    const list = document.querySelector<HTMLElement>('#staff-case-list');
+
+    async function loadCases(): Promise<void> {
+      try {
+        const identity = await apiRequest<Identity>('/auth/me');
+        if (!identity.permissions.includes('cases:read:any')) {
+          window.location.replace(`${panel?.dataset.publicWebUrl}/login`);
+          return;
+        }
+        if (identity.permissions.includes('users:manage')) {
+          const adminLink = document.querySelector<HTMLAnchorElement>('#admin-link');
+          const adminNavLink = document.querySelector<HTMLAnchorElement>('#admin-nav-link');
+          if (adminLink) adminLink.hidden = false;
+          if (adminNavLink) adminNavLink.hidden = false;
+        }
+        const cases = await apiRequest<CaseSummary[]>('/cases');
+        if (!message || !list) return;
+        message.textContent = cases.length ? '' : 'No hay expedientes para mostrar.';
+        for (const item of cases) {
+          const link = document.createElement('a');
+          link.className = 'case-card';
+          link.href = `/case?id=${encodeURIComponent(item.id)}`;
+          const heading = document.createElement('h2');
+          heading.textContent = `${item.caseNumber} · ${item.subject}`;
+          const details = document.createElement('p');
+          details.textContent = `Estado: ${statusLabel(item.status)} · Etapa: ${item.currentStageKey}`;
+          const assignment = document.createElement('p');
+          assignment.className = 'muted';
+          assignment.textContent = item.assignedUserId ? `Responsable: ${item.assignedUserId}` : 'Sin responsable asignado';
+          link.append(heading, details, assignment);
+          list.append(link);
+        }
+      } catch (error) {
+        if (message) message.textContent = error instanceof Error ? error.message : 'No se pudieron cargar los expedientes.';
+      }
+    }
+
+    function statusLabel(status: CaseSummary['status']): string {
+      return status === 'needs_information' ? 'Requiere información' : status === 'closed' ? 'Cerrado' : 'En proceso';
+    }
+
+    void loadCases();
+  </script>
+</BaseLayout>

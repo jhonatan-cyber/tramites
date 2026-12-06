@@ -1,0 +1,38 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { API_URL, PUBLIC_WEB_URL } from '../lib/api';
+---
+
+<BaseLayout title="Acceso">
+  <section class="panel" id="account-panel" data-api-url={API_URL} data-public-web-url={PUBLIC_WEB_URL}>
+    <p class="muted" id="panel-status" role="status">Cargando tu perfil…</p>
+  </section>
+
+  <script>
+    const panel = document.querySelector<HTMLElement>('#account-panel');
+    const status = document.querySelector<HTMLElement>('#panel-status');
+    const token = sessionStorage.getItem('tramites_access_token');
+
+    if (!token) window.location.replace('/login');
+    else if (panel && status) {
+      fetch(`${panel.dataset.apiUrl}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Tu sesión ha caducado.');
+          return response.json();
+        })
+        .then((identity: { permissions: string[] }) => {
+          if (identity.permissions.includes('cases:read:any')) window.location.replace('/staff');
+          else if (identity.permissions.includes('users:manage')) window.location.replace('/admin');
+          else {
+            sessionStorage.removeItem('tramites_access_token');
+            window.location.replace(`${panel.dataset.publicWebUrl}/login`);
+          }
+        })
+        .catch((error: Error) => {
+          sessionStorage.removeItem('tramites_access_token');
+          status.textContent = error.message;
+          window.setTimeout(() => window.location.replace('/login'), 900);
+        });
+    }
+  </script>
+</BaseLayout>

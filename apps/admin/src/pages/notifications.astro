@@ -1,0 +1,123 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Bandeja de avisos">
+  <section class="panel">
+    <div class="page-heading">
+      <div>
+        <p class="muted">Avisos personales</p>
+        <h1>Bandeja de notificaciones</h1>
+      </div>
+      <button class="button" id="mark-all-read" type="button" hidden>Marcar todo como leído</button>
+    </div>
+    <p class="message" id="notifications-message" role="status">Cargando avisos…</p>
+    <div class="case-list" id="notifications-list"></div>
+    <section class="case-section">
+      <h2>Preferencias de correo</h2>
+      <form id="notification-preferences" class="action-card">
+        <label class="field preference-field">
+          <input id="email-notifications-enabled" type="checkbox" />
+          <span>Recibir una copia de mis avisos por correo electrónico</span>
+        </label>
+        <p class="muted">Los avisos de esta bandeja seguirán disponibles aunque desactives el correo.</p>
+        <p class="message" id="preferences-message" role="status"></p>
+        <button class="button" id="preferences-submit" type="submit">Guardar preferencia</button>
+      </form>
+    </section>
+  </section>
+
+  <script>
+    import { apiRequest, type NotificationInbox, type NotificationItem } from '../lib/api';
+
+    const message = document.querySelector<HTMLElement>('#notifications-message');
+    const list = document.querySelector<HTMLElement>('#notifications-list');
+    const markAllButton = document.querySelector<HTMLButtonElement>('#mark-all-read');
+    const preferenceForm = document.querySelector<HTMLFormElement>('#notification-preferences');
+    const preferenceCheckbox = document.querySelector<HTMLInputElement>('#email-notifications-enabled');
+    const preferenceMessage = document.querySelector<HTMLElement>('#preferences-message');
+    const preferenceSubmit = document.querySelector<HTMLButtonElement>('#preferences-submit');
+
+    async function loadNotifications(): Promise<void> {
+      try {
+        const [inbox, preferences] = await Promise.all([
+          apiRequest<NotificationInbox>('/notifications'),
+          apiRequest<{ emailNotificationsEnabled: boolean }>('/notifications/preferences'),
+        ]);
+        if (preferenceCheckbox) preferenceCheckbox.checked = preferences.emailNotificationsEnabled;
+        renderInbox(inbox);
+      } catch (error) {
+        if (message) message.textContent = error instanceof Error ? error.message : 'No se pudieron cargar los avisos.';
+      }
+    }
+
+    function renderInbox(inbox: NotificationInbox): void {
+      if (!message || !list || !markAllButton) return;
+      list.replaceChildren();
+      message.textContent = inbox.items.length
+        ? `${inbox.unreadCount} aviso(s) sin leer.`
+        : 'No tienes avisos por el momento.';
+      markAllButton.hidden = inbox.unreadCount === 0;
+
+      for (const notification of inbox.items) {
+        const card = document.createElement('article');
+        card.className = `case-card${notification.readAt ? '' : ' notification-unread'}`;
+        const heading = document.createElement('h2');
+        heading.textContent = notification.title;
+        const body = document.createElement('p');
+        body.textContent = notification.body;
+        const date = document.createElement('p');
+        date.className = 'muted';
+        date.textContent = new Date(notification.createdAt).toLocaleString('es');
+        card.append(heading, body, date);
+
+        if (notification.caseFileId) {
+          const caseLink = document.createElement('a');
+          caseLink.href = `/case?id=${encodeURIComponent(notification.caseFileId)}`;
+          caseLink.textContent = 'Abrir expediente';
+          card.append(caseLink);
+        }
+        if (!notification.readAt) {
+          const button = document.createElement('button');
+          button.className = 'text-button';
+          button.type = 'button';
+          button.textContent = 'Marcar como leído';
+          button.addEventListener('click', () => void markRead(notification));
+          card.append(button);
+        }
+        list.append(card);
+      }
+    }
+
+    async function markRead(notification: NotificationItem): Promise<void> {
+      await apiRequest(`/notifications/${notification.id}/read`, { method: 'PATCH' });
+      await loadNotifications();
+    }
+
+    markAllButton?.addEventListener('click', async () => {
+      await apiRequest('/notifications/read-all', { method: 'PATCH' });
+      await loadNotifications();
+    });
+
+    preferenceForm?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!preferenceCheckbox || !preferenceMessage || !preferenceSubmit) return;
+      preferenceSubmit.disabled = true;
+      preferenceMessage.textContent = '';
+      try {
+        await apiRequest('/notifications/preferences', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ emailNotificationsEnabled: preferenceCheckbox.checked }),
+        });
+        preferenceMessage.textContent = 'Preferencia guardada.';
+      } catch (error) {
+        preferenceMessage.textContent = error instanceof Error ? error.message : 'No se pudo guardar la preferencia.';
+      } finally {
+        preferenceSubmit.disabled = false;
+      }
+    });
+
+    void loadNotifications();
+  </script>
+</BaseLayout>

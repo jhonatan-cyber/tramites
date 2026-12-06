@@ -1,0 +1,112 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Iniciar un trámite">
+  <section class="login-card">
+    <p class="muted"><a href="/portal">← Mis trámites</a></p>
+    <h1>Iniciar un trámite</h1>
+    <form id="new-case-form">
+      <label class="field">
+        <span>Tipo de trámite</span>
+        <select name="workflowKey" id="workflow-select" required disabled>
+          <option value="">Cargando tipos…</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Asunto</span>
+        <input name="subject" required minlength="3" maxlength="200" />
+      </label>
+      <label class="field">
+        <span>Descripción</span>
+        <textarea name="description" required minlength="10" maxlength="10000" rows="5"></textarea>
+      </label>
+      <label class="field">
+        <span>Documentos (PDF, PNG o JPEG; máximo 5 MB cada uno)</span>
+        <input name="files" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" multiple />
+      </label>
+      <p class="message" id="new-case-message" role="alert" aria-live="polite"></p>
+      <button class="button" id="new-case-submit" type="submit" disabled>Enviar solicitud</button>
+      <a class="button" id="created-case-link" hidden>Ver solicitud creada</a>
+    </form>
+  </section>
+
+  <script>
+    import { ADMIN_URL, apiRequest, type Identity, type WorkflowSummary } from '../lib/api';
+
+    const form = document.querySelector<HTMLFormElement>('#new-case-form');
+    const select = document.querySelector<HTMLSelectElement>('#workflow-select');
+    const message = document.querySelector<HTMLElement>('#new-case-message');
+    const submit = document.querySelector<HTMLButtonElement>('#new-case-submit');
+
+    async function loadWorkflows(): Promise<void> {
+      try {
+        const identity = await apiRequest<Identity>('/auth/me');
+        if (!identity.permissions.includes('cases:create')) {
+          sessionStorage.removeItem('tramites_access_token');
+          window.location.replace(`${ADMIN_URL}/login`);
+          return;
+        }
+        const workflows = await apiRequest<WorkflowSummary[]>('/workflows');
+        if (!select || !submit) return;
+        select.replaceChildren(new Option('Selecciona un tipo', ''));
+        let availableCount = 0;
+        for (const workflow of workflows) {
+          if (workflow.configuration) {
+            select.add(new Option(workflow.label, workflow.key));
+            availableCount++;
+          }
+        }
+        if (availableCount) {
+          select.disabled = false;
+          submit.disabled = false;
+        } else if (message) {
+          message.textContent = 'No hay tipos de trámite publicados disponibles.';
+        }
+      } catch (error) {
+        if (message) message.textContent = error instanceof Error ? error.message : 'No se pudieron cargar los tipos de trámite.';
+      }
+    }
+
+    form?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!form || !message || !submit) return;
+      const data = new FormData(form);
+      const files = data.getAll('files').filter((value): value is File => value instanceof File && value.size > 0);
+      submit.disabled = true;
+      message.textContent = '';
+      let created: { id: string; caseNumber: string } | null = null;
+      try {
+        created = await apiRequest<{ id: string; caseNumber: string }>('/cases', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workflowKey: data.get('workflowKey'),
+            subject: data.get('subject'),
+            description: data.get('description'),
+          }),
+        });
+        for (const file of files) {
+          const attachment = new FormData();
+          attachment.append('file', file);
+          await apiRequest(`/cases/${created.id}/attachments`, { method: 'POST', body: attachment });
+        }
+        window.location.assign(`/case?id=${encodeURIComponent(created.id)}`);
+      } catch (error) {
+        if (created) {
+          message.textContent = `La solicitud ${created.caseNumber} se creó, pero no se pudieron cargar todos los documentos. Puedes adjuntarlos desde el detalle.`;
+          const createdLink = document.querySelector<HTMLAnchorElement>('#created-case-link');
+          if (createdLink) {
+            createdLink.href = `/case?id=${encodeURIComponent(created.id)}`;
+            createdLink.hidden = false;
+          }
+        } else {
+          message.textContent = error instanceof Error ? error.message : 'No se pudo crear el trámite.';
+          submit.disabled = false;
+        }
+      }
+    });
+
+    void loadWorkflows();
+  </script>
+</BaseLayout>

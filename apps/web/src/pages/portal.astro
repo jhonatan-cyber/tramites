@@ -1,0 +1,60 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Mis trámites">
+  <section class="panel" id="portal-panel">
+    <div class="page-heading">
+      <div>
+        <p class="muted">Portal de solicitantes</p>
+        <h1>Mis trámites</h1>
+      </div>
+      <a class="button" href="/new">Iniciar un trámite</a>
+    </div>
+    <p class="message" id="portal-message" role="status">Cargando tus expedientes…</p>
+    <div class="case-list" id="case-list"></div>
+  </section>
+
+  <script>
+    import { ADMIN_URL, apiRequest, type CaseSummary, type Identity } from '../lib/api';
+
+    const message = document.querySelector<HTMLElement>('#portal-message');
+    const list = document.querySelector<HTMLElement>('#case-list');
+
+    async function loadPortal(): Promise<void> {
+      try {
+        const identity = await apiRequest<Identity>('/auth/me');
+        if (identity.roles.includes('administrator') || identity.roles.includes('operator')) {
+          sessionStorage.removeItem('tramites_access_token');
+          window.location.replace(`${ADMIN_URL}/login`);
+          return;
+        }
+        const cases = await apiRequest<CaseSummary[]>('/cases');
+        if (!message || !list) return;
+        message.textContent = cases.length ? '' : 'Aún no tienes trámites. Inicia uno para comenzar el seguimiento.';
+        for (const item of cases) {
+          const link = document.createElement('a');
+          link.className = 'case-card';
+          link.href = `/case?id=${encodeURIComponent(item.id)}`;
+          const heading = document.createElement('h2');
+          heading.textContent = `${item.caseNumber} · ${item.subject}`;
+          const details = document.createElement('p');
+          details.textContent = `Estado: ${statusLabel(item.status)} · Etapa: ${item.currentStageKey}`;
+          const date = document.createElement('p');
+          date.className = 'muted';
+          date.textContent = `Creado: ${new Date(item.createdAt).toLocaleDateString('es')}`;
+          link.append(heading, details, date);
+          list.append(link);
+        }
+      } catch (error) {
+        if (message) message.textContent = error instanceof Error ? error.message : 'No se pudieron cargar tus trámites.';
+      }
+    }
+
+    function statusLabel(status: CaseSummary['status']): string {
+      return status === 'needs_information' ? 'Requiere información' : status === 'closed' ? 'Cerrado' : 'En proceso';
+    }
+
+    void loadPortal();
+  </script>
+</BaseLayout>

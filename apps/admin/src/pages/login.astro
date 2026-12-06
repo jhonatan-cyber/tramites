@@ -1,0 +1,54 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { API_URL } from '../lib/api';
+---
+
+<BaseLayout title="Iniciar sesión">
+  <section class="login-card">
+    <h1>Acceso del personal</h1>
+    <p class="muted">Usa la cuenta institucional asignada por el administrador.</p>
+    <form id="login-form" data-api-url={API_URL}>
+      <label class="field">
+        <span>Correo electrónico</span>
+        <input name="email" type="email" autocomplete="username" required maxlength="320" />
+      </label>
+      <label class="field">
+        <span>Contraseña</span>
+        <input name="password" type="password" autocomplete="current-password" required maxlength="128" />
+      </label>
+      <p class="message" id="login-message" role="alert" aria-live="polite"></p>
+      <button class="button" type="submit">Continuar</button>
+    </form>
+  </section>
+
+  <script>
+    const form = document.querySelector<HTMLFormElement>('#login-form');
+    const message = document.querySelector<HTMLElement>('#login-message');
+
+    form?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!form || !message) return;
+      const data = new FormData(form);
+      const apiUrl = form.dataset.apiUrl;
+      const submit = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      message.textContent = '';
+      if (submit) submit.disabled = true;
+
+      try {
+        const response = await fetch(`${apiUrl}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: data.get('email'), password: data.get('password') }),
+        });
+        if (!response.ok) throw new Error(response.status === 401 ? 'Correo o contraseña incorrectos.' : 'No se pudo iniciar sesión.');
+        const session = await response.json();
+        sessionStorage.setItem('tramites_access_token', session.accessToken);
+        window.location.assign('/panel');
+      } catch (error) {
+        message.textContent = error instanceof Error ? error.message : 'No se pudo conectar con el servicio.';
+      } finally {
+        if (submit) submit.disabled = false;
+      }
+    });
+  </script>
+</BaseLayout>

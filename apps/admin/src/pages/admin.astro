@@ -1,0 +1,382 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Administración">
+  <section class="panel">
+    <p class="muted"><a href="/staff">← Consola de expedientes</a></p>
+    <h1>Administración</h1>
+    <p class="message" id="admin-message" role="status">Cargando configuración…</p>
+
+    <section class="case-section">
+      <h2>Usuarios</h2>
+      <form id="create-user-form" class="action-card">
+        <h3>Crear usuario</h3>
+        <label class="field"><span>Correo</span><input name="email" type="email" required maxlength="320" /></label>
+        <label class="field"><span>Contraseña inicial (mínimo 12 caracteres)</span><input name="password" type="password" required minlength="12" maxlength="128" /></label>
+        <div class="field"><span>Roles</span><div id="create-user-roles" class="checkbox-list"></div></div>
+        <button class="button" type="submit">Crear usuario</button>
+      </form>
+      <div class="admin-list" id="user-list"></div>
+    </section>
+
+    <section class="case-section">
+      <h2>Roles y permisos</h2>
+      <div class="admin-list" id="role-list"></div>
+    </section>
+
+    <section class="case-section">
+      <h2>Tipos y versiones de trámite</h2>
+      <form id="create-workflow-form" class="action-card">
+        <h3>Publicar un tipo de trámite</h3>
+        <label class="field"><span>Clave (solo minúsculas, números y guiones)</span><input name="key" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="64" /></label>
+        <label class="field"><span>Nombre</span><input name="label" required minlength="2" maxlength="120" /></label>
+        <label class="field"><span>Configuración JSON (incluye etapas, plazos y transiciones)</span><textarea name="configuration" id="new-workflow-config" rows="12" required></textarea></label>
+        <button class="button" type="submit">Crear tipo</button>
+      </form>
+      <form id="publish-version-form" class="action-card">
+        <h3>Publicar una nueva versión</h3>
+        <label class="field"><span>Tipo existente</span><select name="key" id="workflow-select" required></select></label>
+        <label class="field"><span>Nombre</span><input name="label" id="version-label" required minlength="2" maxlength="120" /></label>
+        <label class="field"><span>Configuración JSON</span><textarea name="configuration" id="version-config" rows="12" required></textarea></label>
+        <button class="button" type="submit">Publicar versión</button>
+      </form>
+      <div class="admin-list" id="workflow-list"></div>
+    </section>
+
+    <section class="case-section">
+      <h2>Informes operativos</h2>
+      <form id="report-filter-form" class="action-card filter-row">
+        <label class="field"><span>Desde</span><input name="from" type="date" /></label>
+        <label class="field"><span>Hasta</span><input name="to" type="date" /></label>
+        <button class="button" type="submit">Aplicar filtros</button>
+      </form>
+      <p class="message" id="report-message" role="status"></p>
+      <div class="report-grid" id="report-grid"></div>
+    </section>
+  </section>
+
+  <script>
+    import {
+      apiRequest,
+      type AdminRole,
+      type AdminUser,
+      type Identity,
+      type PermissionItem,
+      type ReportsSummary,
+      type WorkflowSummary,
+    } from '../lib/api';
+
+    const message = document.querySelector<HTMLElement>('#admin-message');
+    const reportMessage = document.querySelector<HTMLElement>('#report-message');
+    const adminNavLink = document.querySelector<HTMLAnchorElement>('#admin-nav-link');
+    let roles: AdminRole[] = [];
+    let permissions: PermissionItem[] = [];
+    let workflows: WorkflowSummary[] = [];
+
+    const defaultConfiguration = {
+      initialStageKey: 'received',
+      finalStageKey: 'closed',
+      stages: [
+        { key: 'received', label: 'Recibido', defaultDueDays: 2 },
+        { key: 'review', label: 'En revisión', defaultDueDays: 5 },
+        { key: 'waiting_for_applicant', label: 'Pendiente del solicitante', defaultDueDays: 10 },
+        { key: 'closed', label: 'Cerrado' },
+      ],
+      transitions: {
+        received: ['review'],
+        review: ['waiting_for_applicant', 'closed'],
+        waiting_for_applicant: ['review'],
+      },
+    };
+
+    async function loadAdmin(): Promise<void> {
+      try {
+        const identity = await apiRequest<Identity>('/auth/me');
+        if (!identity.permissions.includes('users:manage')) {
+          window.location.replace('/staff');
+          return;
+        }
+        if (adminNavLink) adminNavLink.hidden = false;
+        const [users, roleItems, permissionItems, workflowItems] = await Promise.all([
+          apiRequest<AdminUser[]>('/users'),
+          apiRequest<AdminRole[]>('/users/roles'),
+          apiRequest<PermissionItem[]>('/users/permissions'),
+          apiRequest<WorkflowSummary[]>('/workflows'),
+        ]);
+        roles = roleItems;
+        permissions = permissionItems;
+        workflows = workflowItems;
+        renderUsers(users);
+        renderRoles();
+        renderWorkflows();
+        const editor = document.querySelector<HTMLTextAreaElement>('#new-workflow-config');
+        if (editor) editor.value = JSON.stringify(defaultConfiguration, null, 2);
+        await loadReport();
+        if (message) message.textContent = '';
+      } catch (error) {
+        if (message) message.textContent = error instanceof Error ? error.message : 'No se pudo cargar la configuración.';
+      }
+    }
+
+    function renderUsers(users: AdminUser[]): void {
+      const createRoleList = document.querySelector<HTMLElement>('#create-user-roles');
+      const list = document.querySelector<HTMLElement>('#user-list');
+      if (!createRoleList || !list) return;
+      createRoleList.replaceChildren();
+      list.replaceChildren();
+
+      for (const role of roles) {
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.name = 'roles';
+        checkbox.value = role.key;
+        label.append(checkbox, document.createTextNode(` ${role.label}`));
+        createRoleList.append(label);
+      }
+
+      for (const user of users) {
+        const card = document.createElement('article');
+        card.className = 'action-card admin-user';
+        const heading = document.createElement('h3');
+        heading.textContent = user.email;
+        const status = document.createElement('p');
+        status.className = 'muted';
+        status.textContent = user.isActive ? 'Activo' : 'Desactivado';
+        const roleSelect = document.createElement('select');
+        roleSelect.multiple = true;
+        roleSelect.setAttribute('aria-label', `Roles de ${user.email}`);
+        for (const role of roles) {
+          roleSelect.add(new Option(role.label, role.key, false, user.roles.some((item) => item.key === role.key)));
+        }
+        const saveRoles = document.createElement('button');
+        saveRoles.className = 'button';
+        saveRoles.type = 'button';
+        saveRoles.textContent = 'Guardar roles';
+        saveRoles.addEventListener('click', () => void updateUserRoles(user.id, roleSelect));
+        const toggle = document.createElement('button');
+        toggle.className = 'button button-secondary';
+        toggle.type = 'button';
+        toggle.textContent = user.isActive ? 'Desactivar' : 'Activar';
+        toggle.addEventListener('click', () => void updateUserStatus(user.id, !user.isActive));
+        card.append(heading, status, roleSelect, saveRoles, toggle);
+        list.append(card);
+      }
+    }
+
+    function renderRoles(): void {
+      const list = document.querySelector<HTMLElement>('#role-list');
+      if (!list) return;
+      list.replaceChildren();
+      for (const role of roles) {
+        const card = document.createElement('form');
+        card.className = 'action-card';
+        const heading = document.createElement('h3');
+        heading.textContent = role.label;
+        const checkboxes = document.createElement('div');
+        checkboxes.className = 'checkbox-list';
+        for (const permission of permissions) {
+          const label = document.createElement('label');
+          const checkbox = document.createElement('input');
+          checkbox.type = 'checkbox';
+          checkbox.name = 'permissions';
+          checkbox.value = permission.key;
+          checkbox.checked = role.permissions.includes(permission.key);
+          if (role.key === 'administrator' && permission.key === 'users:manage') checkbox.disabled = true;
+          label.append(checkbox, document.createTextNode(` ${permission.key} — ${permission.description}`));
+          checkboxes.append(label);
+        }
+        const button = document.createElement('button');
+        button.className = 'button';
+        button.type = 'submit';
+        button.textContent = 'Guardar permisos';
+        card.append(heading, checkboxes, button);
+        card.addEventListener('submit', (event) => {
+          event.preventDefault();
+          void updateRolePermissions(role.key, card);
+        });
+        list.append(card);
+      }
+    }
+
+    function renderWorkflows(): void {
+      const select = document.querySelector<HTMLSelectElement>('#workflow-select');
+      const labelInput = document.querySelector<HTMLInputElement>('#version-label');
+      const configInput = document.querySelector<HTMLTextAreaElement>('#version-config');
+      const list = document.querySelector<HTMLElement>('#workflow-list');
+      if (!select || !list) return;
+      select.replaceChildren();
+      list.replaceChildren();
+      for (const workflow of workflows) {
+        select.add(new Option(`${workflow.label} (v${workflow.currentVersion})`, workflow.key));
+        const card = document.createElement('article');
+        card.className = 'case-card';
+        const heading = document.createElement('h3');
+        heading.textContent = `${workflow.label} · ${workflow.key}`;
+        const version = document.createElement('p');
+        version.textContent = `Versión activa: ${workflow.currentVersion}`;
+        card.append(heading, version);
+        list.append(card);
+      }
+      const applySelectedWorkflow = () => {
+        const workflow = workflows.find((item) => item.key === select.value);
+        if (workflow && labelInput && configInput) {
+          labelInput.value = workflow.label;
+          configInput.value = JSON.stringify(workflow.configuration ?? defaultConfiguration, null, 2);
+        }
+      };
+      select.addEventListener('change', applySelectedWorkflow);
+      applySelectedWorkflow();
+    }
+
+    async function updateUserRoles(id: string, select: HTMLSelectElement): Promise<void> {
+      await runAdminAction(async () => {
+        await apiRequest(`/users/${id}/roles`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ roles: [...select.selectedOptions].map((option) => option.value) }),
+        });
+        await reloadUsers();
+      });
+    }
+
+    async function updateUserStatus(id: string, isActive: boolean): Promise<void> {
+      await runAdminAction(async () => {
+        await apiRequest(`/users/${id}/status`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ isActive }),
+        });
+        await reloadUsers();
+      });
+    }
+
+    async function updateRolePermissions(key: string, form: HTMLFormElement): Promise<void> {
+      await runAdminAction(async () => {
+        const selected = [...form.querySelectorAll<HTMLInputElement>('input[name="permissions"]:checked')]
+          .map((checkbox) => checkbox.value);
+        await apiRequest(`/users/roles/${encodeURIComponent(key)}/permissions`, {
+          method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ permissions: selected }),
+        });
+        roles = await apiRequest<AdminRole[]>('/users/roles');
+        renderRoles();
+      });
+    }
+
+    async function reloadUsers(): Promise<void> {
+      renderUsers(await apiRequest<AdminUser[]>('/users'));
+    }
+
+    async function runAdminAction(action: () => Promise<void>): Promise<void> {
+      if (!message) return;
+      message.textContent = 'Guardando…';
+      try {
+        await action();
+        message.textContent = 'Cambios guardados.';
+      } catch (error) {
+        message.textContent = error instanceof Error ? error.message : 'No se pudo guardar el cambio.';
+      }
+    }
+
+    document.querySelector<HTMLFormElement>('#create-user-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget as HTMLFormElement;
+      const data = new FormData(form);
+      const selectedRoles = [...form.querySelectorAll<HTMLInputElement>('input[name="roles"]:checked')]
+        .map((checkbox) => checkbox.value);
+      await runAdminAction(async () => {
+        await apiRequest('/users', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: data.get('email'), password: data.get('password'), roles: selectedRoles }),
+        });
+        form.reset();
+        await reloadUsers();
+      });
+    });
+
+    document.querySelector<HTMLFormElement>('#create-workflow-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget as HTMLFormElement);
+      await runAdminAction(async () => {
+        const configuration = JSON.parse(String(data.get('configuration')));
+        await apiRequest('/workflows', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: data.get('key'), label: data.get('label'), configuration }),
+        });
+        workflows = await apiRequest<WorkflowSummary[]>('/workflows');
+        renderWorkflows();
+      });
+    });
+
+    document.querySelector<HTMLFormElement>('#publish-version-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget as HTMLFormElement);
+      const key = String(data.get('key'));
+      await runAdminAction(async () => {
+        const configuration = JSON.parse(String(data.get('configuration')));
+        await apiRequest(`/workflows/${encodeURIComponent(key)}/versions`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ label: data.get('label'), configuration }),
+        });
+        workflows = await apiRequest<WorkflowSummary[]>('/workflows');
+        renderWorkflows();
+      });
+    });
+
+    async function loadReport(from?: string, to?: string): Promise<void> {
+      if (!reportMessage) return;
+      reportMessage.textContent = 'Calculando métricas…';
+      try {
+        const query = new URLSearchParams();
+        if (from) query.set('from', from);
+        if (to) query.set('to', to);
+        const suffix = query.size ? `?${query.toString()}` : '';
+        const summary = await apiRequest<ReportsSummary>(`/reports/summary${suffix}`);
+        const grid = document.querySelector<HTMLElement>('#report-grid');
+        if (!grid) return;
+        grid.replaceChildren();
+        const metrics: Array<[string, string]> = [
+          ['Total de expedientes', String(summary.total)],
+          ['En proceso', String(summary.statusCounts.processing ?? 0)],
+          ['Requieren información', String(summary.statusCounts.needs_information ?? 0)],
+          ['Cerrados', String(summary.statusCounts.closed ?? 0)],
+          ['Vencen en 24 horas', String(summary.dueSoonCount)],
+          ['Vencidos', String(summary.overdueCount)],
+          ['Promedio de resolución', summary.averageResolutionHours === null ? 'Sin datos' : `${summary.averageResolutionHours} h`],
+        ];
+        for (const [label, value] of metrics) {
+          const card = document.createElement('article');
+          card.className = 'metric-card';
+          const title = document.createElement('p');
+          title.className = 'muted';
+          title.textContent = label;
+          const amount = document.createElement('strong');
+          amount.textContent = value;
+          card.append(title, amount);
+          grid.append(card);
+        }
+        for (const [stage, count] of Object.entries(summary.stageCounts)) {
+          const card = document.createElement('article');
+          card.className = 'metric-card';
+          const title = document.createElement('p');
+          title.className = 'muted';
+          title.textContent = `Etapa: ${stage}`;
+          const amount = document.createElement('strong');
+          amount.textContent = String(count);
+          card.append(title, amount);
+          grid.append(card);
+        }
+        reportMessage.textContent = '';
+      } catch (error) {
+        reportMessage.textContent = error instanceof Error ? error.message : 'No se pudieron cargar los informes.';
+      }
+    }
+
+    document.querySelector<HTMLFormElement>('#report-filter-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget as HTMLFormElement);
+      void loadReport(String(data.get('from') || ''), String(data.get('to') || ''));
+    });
+
+    void loadAdmin();
+  </script>
+</BaseLayout>

@@ -1,0 +1,44 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { ADMIN_URL, API_URL } from '../lib/api';
+---
+
+<BaseLayout title="Panel">
+  <section class="panel" id="account-panel" data-api-url={API_URL} data-admin-url={ADMIN_URL}>
+    <p class="muted" id="panel-status" role="status">Cargando tu perfil…</p>
+    <div id="account-content" hidden>
+      <h1 id="welcome-heading">Panel</h1>
+      <p class="muted" id="account-email"></p>
+    </div>
+  </section>
+
+  <script>
+    const panel = document.querySelector<HTMLElement>('#account-panel');
+    const status = document.querySelector<HTMLElement>('#panel-status');
+    const content = document.querySelector<HTMLElement>('#account-content');
+    const token = sessionStorage.getItem('tramites_access_token');
+
+    if (!token) window.location.replace('/login');
+    else if (panel && status && content) {
+      fetch(`${panel.dataset.apiUrl}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
+        .then(async (response) => {
+          if (!response.ok) throw new Error('Tu sesión ha caducado.');
+          return response.json();
+        })
+        .then((identity: { email: string; roles: string[] }) => {
+          if (identity.roles.includes('administrator') || identity.roles.includes('operator')) {
+            sessionStorage.removeItem('tramites_access_token');
+            window.location.replace(`${panel.dataset.adminUrl}/login`);
+          } else {
+            window.location.replace('/portal');
+          }
+        })
+        .catch((error: Error) => {
+          sessionStorage.removeItem('tramites_access_token');
+          status.textContent = error.message;
+          window.setTimeout(() => window.location.replace('/login'), 900);
+        });
+    }
+
+  </script>
+</BaseLayout>

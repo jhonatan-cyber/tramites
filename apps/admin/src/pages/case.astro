@@ -1,0 +1,287 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Gestión del expediente">
+  <section class="panel">
+    <p class="muted"><a href="/staff">← Volver a expedientes</a></p>
+    <p class="message" id="case-message" role="status">Cargando expediente…</p>
+    <div id="case-content" hidden>
+      <div class="page-heading">
+        <div>
+          <p class="muted" id="case-number"></p>
+          <h1 id="case-subject"></h1>
+        </div>
+        <span class="status-pill" id="case-status"></span>
+      </div>
+      <dl class="case-metadata">
+        <div><dt>Etapa actual</dt><dd id="case-stage"></dd></div>
+        <div><dt>Fecha de ingreso</dt><dd id="case-date"></dd></div>
+        <div><dt>Plazo objetivo</dt><dd id="case-due"></dd></div>
+        <div><dt>Versión del flujo</dt><dd id="case-version"></dd></div>
+      </dl>
+      <section class="case-section">
+        <h2>Descripción</h2>
+        <p id="case-description" class="preserve-lines"></p>
+      </section>
+      <section class="case-section">
+        <h2>Hoja de ruta</h2>
+        <ol class="timeline" id="case-timeline"></ol>
+      </section>
+      <section class="case-section">
+        <h2>Documentos</h2>
+        <ul class="attachment-list" id="attachment-list"></ul>
+        <form id="attachment-form" class="action-card">
+          <label class="field">
+            <span>Aportar un documento (PDF, PNG o JPEG; máximo 5 MB)</span>
+            <input name="file" type="file" accept=".pdf,.png,.jpg,.jpeg,application/pdf,image/png,image/jpeg" required />
+          </label>
+          <button class="button" type="submit">Adjuntar</button>
+        </form>
+      </section>
+      <section class="case-section" id="staff-section" hidden>
+        <h2>Gestión interna</h2>
+        <div class="action-grid">
+          <form id="assignment-form" class="action-card">
+            <label class="field"><span>Responsable</span><select name="assignedUserId" id="assignee-select" required></select></label>
+            <button class="button" type="submit">Asignar</button>
+          </form>
+          <form id="stage-form" class="action-card">
+            <label class="field"><span>Siguiente etapa</span><select name="toStageKey" id="stage-select" required></select></label>
+            <label class="field"><span>Observación (opcional)</span><textarea name="note" maxlength="4000" rows="3"></textarea></label>
+            <button class="button" type="submit">Avanzar etapa</button>
+          </form>
+          <form id="information-form" class="action-card">
+            <label class="field"><span>Solicitar información al usuario</span><textarea name="note" required minlength="3" maxlength="4000" rows="3"></textarea></label>
+            <button class="button" type="submit">Enviar solicitud</button>
+          </form>
+        </div>
+        <button class="button button-danger" id="close-case" type="button">Cerrar expediente</button>
+      </section>
+    </div>
+  </section>
+
+  <script>
+    import { apiRequest, downloadFile, type Assignee, type CaseDetail, type CaseEvent, type Identity } from '../lib/api';
+
+    const message = document.querySelector<HTMLElement>('#case-message');
+    const content = document.querySelector<HTMLElement>('#case-content');
+    const id = new URLSearchParams(window.location.search).get('id');
+    let activeCase: CaseDetail | null = null;
+
+    async function loadCase(): Promise<void> {
+      if (!id || !message || !content) {
+        if (message) message.textContent = 'Falta el identificador del expediente.';
+        return;
+      }
+      try {
+        const [identity, record] = await Promise.all([
+          apiRequest<Identity>('/auth/me'),
+          apiRequest<CaseDetail>(`/cases/${encodeURIComponent(id)}`),
+        ]);
+        if (!identity.permissions.includes('cases:manage')) {
+          window.location.replace('/staff');
+          return;
+        }
+        activeCase = record;
+        renderCase(record);
+      } catch (error) {
+        message.textContent = error instanceof Error ? error.message : 'No se pudo cargar el expediente.';
+      }
+    }
+
+    function renderCase(record: CaseDetail): void {
+      if (!message || !content) return;
+      message.textContent = '';
+      message.hidden = true;
+      content.hidden = false;
+      const stages = new Map(record.workflow.configuration.stages.map((stage) => [stage.key, stage.label]));
+      setText('#case-number', record.caseNumber);
+      setText('#case-subject', record.subject);
+      setText('#case-description', record.description);
+      setText('#case-stage', stages.get(record.currentStageKey) ?? record.currentStageKey);
+      setText('#case-status', statusLabel(record.status));
+      setText('#case-date', new Date(record.createdAt).toLocaleString('es'));
+      setText('#case-due', record.dueAt ? new Date(record.dueAt).toLocaleDateString('es') : 'Sin plazo definido');
+      setText('#case-version', String(record.workflow.version));
+      document.querySelector<HTMLElement>('#case-status')?.classList.toggle('status-closed', record.status === 'closed');
+
+      const timeline = document.querySelector<HTMLOListElement>('#case-timeline');
+      if (timeline) {
+        timeline.replaceChildren();
+        for (const event of record.events) {
+          const item = document.createElement('li');
+          const heading = document.createElement('strong');
+          heading.textContent = eventLabel(event.eventType);
+          const time = document.createElement('time');
+          time.dateTime = event.createdAt;
+          time.textContent = new Date(event.createdAt).toLocaleString('es');
+          item.append(heading, time);
+          if (event.note) {
+            const note = document.createElement('p');
+            note.textContent = event.note;
+            item.append(note);
+          }
+          const summary = eventSummary(event);
+          if (summary) {
+            const details = document.createElement('p');
+            details.className = 'muted';
+            details.textContent = summary;
+            item.append(details);
+          }
+          timeline.append(item);
+        }
+      }
+
+      const attachmentList = document.querySelector<HTMLUListElement>('#attachment-list');
+      if (attachmentList) {
+        attachmentList.replaceChildren();
+        if (!record.attachments.length) {
+          const empty = document.createElement('li');
+          empty.className = 'muted';
+          empty.textContent = 'No se han adjuntado documentos.';
+          attachmentList.append(empty);
+        }
+        for (const attachment of record.attachments) {
+          const item = document.createElement('li');
+          const button = document.createElement('button');
+          button.className = 'text-button';
+          button.type = 'button';
+          button.textContent = attachment.originalName;
+          button.addEventListener('click', () => {
+            void downloadFile(`/cases/${record.id}/attachments/${attachment.id}`, attachment.originalName)
+              .catch((error: Error) => setMessage(error.message));
+          });
+          item.append(button, document.createTextNode(` ${formatBytes(attachment.sizeBytes)} · ${new Date(attachment.createdAt).toLocaleDateString('es')}`));
+          attachmentList.append(item);
+        }
+      }
+      const staffSection = document.querySelector<HTMLElement>('#staff-section');
+      if (staffSection) staffSection.hidden = record.status === 'closed';
+      const attachmentForm = document.querySelector<HTMLFormElement>('#attachment-form');
+      if (attachmentForm) attachmentForm.hidden = record.status === 'closed';
+      if (record.status !== 'closed') {
+        void loadStaffOptions(record, stages).catch((error: Error) => setMessage(error.message));
+      }
+    }
+
+    async function loadStaffOptions(record: CaseDetail, stages: Map<string, string>): Promise<void> {
+      const assigneeSelect = document.querySelector<HTMLSelectElement>('#assignee-select');
+      const stageSelect = document.querySelector<HTMLSelectElement>('#stage-select');
+      if (!assigneeSelect || !stageSelect) return;
+      const assignees = await apiRequest<Assignee[]>('/users/assignees');
+      assigneeSelect.replaceChildren();
+      for (const assignee of assignees) assigneeSelect.add(new Option(assignee.email, assignee.id));
+      if (record.assignedUserId) assigneeSelect.value = record.assignedUserId;
+      const allowedStages = record.workflow.configuration.transitions[record.currentStageKey] ?? [];
+      stageSelect.replaceChildren();
+      for (const key of allowedStages) stageSelect.add(new Option(stages.get(key) ?? key, key));
+      const stageForm = document.querySelector<HTMLFormElement>('#stage-form');
+      if (stageForm) stageForm.hidden = allowedStages.length === 0;
+      const closeButton = document.querySelector<HTMLButtonElement>('#close-case');
+      if (closeButton) closeButton.hidden = !allowedStages.includes(record.workflow.configuration.finalStageKey);
+    }
+
+    document.querySelector<HTMLFormElement>('#assignment-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!activeCase) return;
+      const assignedUserId = new FormData(event.currentTarget as HTMLFormElement).get('assignedUserId');
+      await performAction(() => apiRequest(`/cases/${activeCase!.id}/assignment`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assignedUserId }),
+      }));
+    });
+
+    document.querySelector<HTMLFormElement>('#stage-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!activeCase) return;
+      const data = new FormData(event.currentTarget as HTMLFormElement);
+      await performAction(() => apiRequest(`/cases/${activeCase!.id}/stage`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ toStageKey: data.get('toStageKey'), note: data.get('note') || undefined }),
+      }));
+    });
+
+    document.querySelector<HTMLFormElement>('#information-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!activeCase) return;
+      const note = new FormData(event.currentTarget as HTMLFormElement).get('note');
+      await performAction(() => apiRequest(`/cases/${activeCase!.id}/information-requests`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ note }),
+      }));
+    });
+
+    document.querySelector<HTMLButtonElement>('#close-case')?.addEventListener('click', async () => {
+      if (!activeCase || !window.confirm('¿Cerrar este expediente?')) return;
+      await performAction(() => apiRequest(`/cases/${activeCase!.id}/close`, { method: 'POST' }));
+    });
+
+    document.querySelector<HTMLFormElement>('#attachment-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!activeCase) return;
+      const input = (event.currentTarget as HTMLFormElement).elements.namedItem('file') as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) return;
+      const data = new FormData();
+      data.append('file', file);
+      await performAction(() => apiRequest(`/cases/${activeCase!.id}/attachments`, { method: 'POST', body: data }));
+    });
+
+    async function performAction(action: () => Promise<unknown>): Promise<void> {
+      setMessage('Guardando…');
+      try {
+        await action();
+        await loadCase();
+      } catch (error) {
+        setMessage(error instanceof Error ? error.message : 'No se pudo completar la operación.');
+      }
+    }
+
+    function setText(selector: string, value: string): void {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (element) element.textContent = value;
+    }
+
+    function setMessage(value: string): void {
+      if (message) {
+        message.hidden = false;
+        message.textContent = value;
+      }
+    }
+
+    function statusLabel(status: CaseDetail['status']): string {
+      return status === 'needs_information' ? 'Requiere información' : status === 'closed' ? 'Cerrado' : 'En proceso';
+    }
+
+    function eventLabel(type: string): string {
+      const labels: Record<string, string> = {
+        case_created: 'Solicitud recibida', assignment_changed: 'Responsable asignado', stage_changed: 'Etapa actualizada',
+        information_requested: 'Información solicitada', information_provided: 'Respuesta recibida', observation_added: 'Observación agregada',
+        attachment_added: 'Documento adjuntado', case_closed: 'Expediente cerrado',
+      };
+      return labels[type] ?? 'Movimiento registrado';
+    }
+
+    function eventSummary(event: CaseEvent): string {
+      if (event.eventType === 'stage_changed' || event.eventType === 'case_closed') {
+        const from = event.fromValue?.stage;
+        const to = event.toValue?.stage;
+        return typeof from === 'string' && typeof to === 'string' ? `${from} → ${to}` : '';
+      }
+      if (event.eventType === 'assignment_changed') {
+        const assignee = event.toValue?.assignedUserId;
+        return typeof assignee === 'string' ? `Responsable asignado: ${assignee.slice(0, 8)}` : 'Responsable sin asignar';
+      }
+      if (event.eventType === 'case_created' && typeof event.toValue?.workflowVersion === 'number') {
+        return `Versión inicial del flujo: ${event.toValue.workflowVersion}`;
+      }
+      return '';
+    }
+
+    function formatBytes(value: string): string {
+      const bytes = Number(value);
+      return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    }
+
+    void loadCase();
+  </script>
+</BaseLayout>

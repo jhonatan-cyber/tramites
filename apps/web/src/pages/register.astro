@@ -1,0 +1,62 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout title="Crear cuenta">
+  <section class="login-card">
+    <h1>Crear cuenta</h1>
+    <p class="muted">El registro crea una cuenta de solicitante para esta entidad.</p>
+    <form id="register-form">
+      <label class="field">
+        <span>Correo electrónico</span>
+        <input name="email" type="email" autocomplete="email" required maxlength="320" />
+      </label>
+      <label class="field">
+        <span>Contraseña (mínimo 12 caracteres)</span>
+        <input name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128" />
+      </label>
+      <label class="field">
+        <span>Repetir contraseña</span>
+        <input name="confirmation" type="password" autocomplete="new-password" required minlength="12" maxlength="128" />
+      </label>
+      <p class="message" id="register-message" role="alert" aria-live="polite"></p>
+      <button class="button" type="submit">Crear cuenta</button>
+    </form>
+    <p class="muted"><a href="/login">Ya tengo una cuenta</a></p>
+  </section>
+
+  <script>
+    import { apiRequest, type Session } from '../lib/api';
+
+    const form = document.querySelector<HTMLFormElement>('#register-form');
+    const message = document.querySelector<HTMLElement>('#register-message');
+
+    form?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!form || !message) return;
+      const data = new FormData(form);
+      const password = String(data.get('password') ?? '');
+      const confirmation = String(data.get('confirmation') ?? '');
+      if (password !== confirmation) {
+        message.textContent = 'Las contraseñas no coinciden.';
+        return;
+      }
+
+      const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      if (button) button.disabled = true;
+      message.textContent = '';
+      try {
+        const session = await apiRequest<Session>('/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: data.get('email'), password }),
+        });
+        sessionStorage.setItem('tramites_access_token', session.accessToken);
+        window.location.assign('/portal');
+      } catch (error) {
+        message.textContent = error instanceof Error ? error.message : 'No se pudo crear la cuenta.';
+        if (button) button.disabled = false;
+      }
+    });
+  </script>
+</BaseLayout>
