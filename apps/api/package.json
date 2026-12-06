@@ -6,6 +6,7 @@
     "start": "bun dist/main.js",
     "start:dev": "nest start --watch",
     "test": "bun test",
+    "test:integration": "bun run build && bun run test/run-integration.ts",
     "db:migrate": "bun src/database/migrate.ts",
     "db:seed": "bun src/database/seed.ts"
   },

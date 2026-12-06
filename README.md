@@ -19,6 +19,17 @@ Monorepo de una sola entidad con portal público Astro y administración Astro e
 
 La base de datos debe estar disponible antes de migrar o iniciar la API. El proyecto no incluye credenciales por defecto ni requiere Docker. Metro está configurado para usar la copia completa de React Native en el workspace raíz, necesaria con el enlace de paquetes de Bun en Windows. Para usar la app en un dispositivo físico, configura `EXPO_PUBLIC_API_URL` con la dirección IP local del equipo que ejecuta la API.
 
+### Pruebas
+
+`bun run test` ejecuta las pruebas unitarias. `bun run test:integration` compila el API y recorre por HTTP el inicio de sesión y la creación de roles contra PostgreSQL. Usa `TEST_DATABASE_URL` si está configurada o, en su defecto, `DATABASE_URL`; solo acepta una base local, aplica migraciones pendientes y elimina los usuarios y roles temporales al terminar. Es recomendable apuntar `TEST_DATABASE_URL` a una base de pruebas desechable.
+
+En PowerShell, configura `TEST_DATABASE_URL` antes de lanzar la integración:
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgresql://usuario:contraseña@localhost:5432/tramites_test'
+bun run test:integration
+```
+
 La bandeja funciona sin correo configurado. Para enviar mensajes, completa `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` y `MAIL_FROM` en `.env`; los fallos se reintentan y no eliminan la notificación de la bandeja.
 
 ### Aplicaciones
@@ -30,7 +41,7 @@ La bandeja funciona sin correo configurado. Para enviar mensajes, completa `SMTP
 | `apps/admin` | Astro | Sistema interno independiente: expedientes, usuarios, roles, flujos e informes |
 | `apps/mobile` | React Native, Expo | Trámites y bandeja de avisos para solicitantes y personal |
 
-El portal público y la administración son aplicaciones Astro separadas y consumen la misma API REST. La consola interna se abre en `http://localhost:4322`; desde allí se administran expedientes, usuarios, roles, permisos, versiones de flujos e informes. El registro público crea solo cuentas de solicitante; el personal se crea desde la administración.
+El portal público y la administración son aplicaciones Astro separadas y consumen la misma API REST. La consola interna se abre en `http://localhost:4322`; desde allí se administran expedientes, usuarios, roles personalizados y sus permisos, versiones de flujos e informes. El registro público crea solo cuentas de solicitante; el personal se crea desde la administración.
 
 El usuario inicial configurado durante `bun run db:seed` recibe permisos de administrador y el flujo de ejemplo `general`.
 

@@ -22,6 +22,13 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     <section class="case-section">
       <h2>Roles y permisos</h2>
+      <form id="create-role-form" class="action-card">
+        <h3>Crear rol</h3>
+        <label class="field"><span>Clave (solo minúsculas, números y guiones)</span><input name="key" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" maxlength="64" /></label>
+        <label class="field"><span>Nombre</span><input name="label" required minlength="2" maxlength="100" /></label>
+        <div class="field"><span>Permisos</span><div id="create-role-permissions" class="checkbox-list"></div></div>
+        <button class="button" type="submit">Crear rol</button>
+      </form>
       <div class="admin-list" id="role-list"></div>
     </section>
 
@@ -167,8 +174,19 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
     function renderRoles(): void {
       const list = document.querySelector<HTMLElement>('#role-list');
-      if (!list) return;
+      const createPermissionList = document.querySelector<HTMLElement>('#create-role-permissions');
+      if (!list || !createPermissionList) return;
       list.replaceChildren();
+      createPermissionList.replaceChildren();
+      for (const permission of permissions) {
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.name = 'permissions';
+        checkbox.value = permission.key;
+        label.append(checkbox, document.createTextNode(` ${permission.key} — ${permission.description}`));
+        createPermissionList.append(label);
+      }
       for (const role of roles) {
         const card = document.createElement('form');
         card.className = 'action-card';
@@ -290,6 +308,28 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         });
         form.reset();
         await reloadUsers();
+      });
+    });
+
+    document.querySelector<HTMLFormElement>('#create-role-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget as HTMLFormElement;
+      const data = new FormData(form);
+      const selectedPermissions = [...form.querySelectorAll<HTMLInputElement>('input[name="permissions"]:checked')]
+        .map((checkbox) => checkbox.value);
+      await runAdminAction(async () => {
+        await apiRequest('/users/roles', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ key: data.get('key'), label: data.get('label'), permissions: selectedPermissions }),
+        });
+        const [roleItems, users] = await Promise.all([
+          apiRequest<AdminRole[]>('/users/roles'),
+          apiRequest<AdminUser[]>('/users'),
+        ]);
+        roles = roleItems;
+        renderRoles();
+        renderUsers(users);
+        form.reset();
       });
     });
 

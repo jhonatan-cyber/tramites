@@ -12,6 +12,7 @@ import { User } from '../database/entities/user.entity';
 import { Role } from '../database/entities/role.entity';
 import { Permission } from '../database/entities/permission.entity';
 import { AuthenticatedUser } from '../common/authenticated-user';
+import { normalizeRoleLabel, uniqueRoleKeys } from './users-policy';
 
 @Injectable()
 export class UsersService {
@@ -114,6 +115,27 @@ export class UsersService {
     });
   }
 
+  async createRole(key: string, label: string, permissionKeys: string[]) {
+    const normalizedLabel = normalizeRoleLabel(label);
+
+    return this.dataSource.transaction(async (manager) => {
+      await this.lockAdminConfiguration(manager);
+      const roles = manager.getRepository(Role);
+      if (await roles.findOneBy({ key })) throw new ConflictException(`Ya existe el rol ${key}.`);
+
+      const permissions = await this.getPermissionsByKey(permissionKeys, manager.getRepository(Permission));
+      try {
+        const role = await roles.save(roles.create({ key, label: normalizedLabel, permissions }));
+        return { key: role.key, label: role.label, permissions: permissions.map(({ key: permissionKey }) => permissionKey) };
+      } catch (error) {
+        if ((error as { driverError?: { code?: string } }).driverError?.code === '23505') {
+          throw new ConflictException(`Ya existe el rol ${key}.`);
+        }
+        throw error;
+      }
+    });
+  }
+
   async updateRolePermissions(roleKey: string, permissionKeys: string[]) {
     return this.dataSource.transaction(async (manager) => {
       await this.lockAdminConfiguration(manager);
@@ -203,10 +225,7 @@ export class UsersService {
   }
 
   private async getRolesByKey(roleKeys: string[], repository = this.roles): Promise<Role[]> {
-    const uniqueKeys = [...new Set(roleKeys)];
-    if (uniqueKeys.length === 0 || uniqueKeys.length !== roleKeys.length) {
-      throw new BadRequestException('Selecciona uno o más roles válidos.');
-    }
+    const uniqueKeys = uniqueRoleKeys(roleKeys);
     const roles = await repository.find({ where: { key: In(uniqueKeys) } });
     if (roles.length !== uniqueKeys.length) throw new BadRequestException('Uno o más roles no existen.');
     return roles;

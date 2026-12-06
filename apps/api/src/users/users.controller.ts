@@ -3,6 +3,7 @@ import { CurrentUser } from '../common/current-user.decorator';
 import { RequirePermissions } from '../common/permissions.decorator';
 import { AuthenticatedUser } from '../common/authenticated-user';
 import { UsersService } from './users.service';
+import { CreateRoleDto } from './dto/create-role.dto';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserRolesDto } from './dto/update-user-roles.dto';
 import { UserStatusDto } from './dto/user-status.dto';
@@ -27,6 +28,12 @@ export class UsersController {
   @RequirePermissions('users:manage')
   listRoles() {
     return this.users.listRoles();
+  }
+
+  @Post('roles')
+  @RequirePermissions('users:manage')
+  createRole(@Body() body: CreateRoleDto) {
+    return this.users.createRole(body.key, body.label, body.permissions);
   }
 
   @Get('permissions')

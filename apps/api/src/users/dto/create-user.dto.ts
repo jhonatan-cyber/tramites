@@ -1,6 +1,4 @@
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsString, MaxLength, MinLength } from 'class-validator';
-
-const roleKeys = ['requester', 'operator', 'administrator'];
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsString, Matches, MaxLength, MinLength } from 'class-validator';
 
 export class CreateUserDto {
   @IsEmail()
@@ -14,7 +12,9 @@ export class CreateUserDto {
 
   @IsArray()
   @ArrayMinSize(1)
-  @ArrayMaxSize(3)
-  @IsIn(roleKeys, { each: true })
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, { each: true })
+  @MaxLength(64, { each: true })
   roles!: string[];
 }
